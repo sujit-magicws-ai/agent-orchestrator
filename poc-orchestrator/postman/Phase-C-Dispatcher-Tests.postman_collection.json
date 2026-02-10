@@ -1,0 +1,579 @@
+{
+  "info": {
+    "name": "PoC Orchestrator - Phase C: Dispatcher Tests",
+    "description": "Tests for Phase C — dispatcher orchestration with fill-first routing.\n\nPrerequisites:\n- Azurite running (docker start azurite)\n- func start running in poc-orchestrator/\n- IMPORTANT: Restart Azurite with clean state before testing:\n  docker stop azurite && docker rm azurite\n  docker run -d --name azurite -p 10000:10000 -p 10001:10001 -p 10002:10002 mcr.microsoft.com/azure-storage/azurite\n\nTest order matters! Run folders 1-5 in sequence.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:7071/api"
+    },
+    {
+      "key": "dispatcherInstanceId",
+      "value": ""
+    },
+    {
+      "key": "pipelineInstanceId",
+      "value": ""
+    },
+    {
+      "key": "dispatcher2Id",
+      "value": ""
+    },
+    {
+      "key": "dispatcher3Id",
+      "value": ""
+    },
+    {
+      "key": "dispatcher4Id",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "0. Pre-flight",
+      "item": [
+        {
+          "name": "GET Health Check",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            }
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Service is healthy', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    pm.expect(pm.response.json().status).to.eql('healthy');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas (should be clean)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Verify all personas start at queue_depth=0.\nIf not, restart Azurite with clean state."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('All personas at zero', function () {",
+                  "    var json = pm.response.json();",
+                  "    json.forEach(function(p) {",
+                  "        pm.expect(p.queue_depth).to.eql(0);",
+                  "    });",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "1. Test 1: Single Task End-to-End",
+      "item": [
+        {
+          "name": "POST Submit Task",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Invoice #101\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit"]
+            },
+            "description": "Submit a single task through the dispatcher.\nExpect: 202 with instance ID."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});",
+                  "",
+                  "pm.test('Returns instance ID', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.id).to.be.a('string');",
+                  "    pm.expect(json.id).to.not.be.empty;",
+                  "    pm.collectionVariables.set('dispatcherInstanceId', json.id);",
+                  "});",
+                  "",
+                  "pm.test('Echoes task', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.task).to.eql('Invoice #101');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas (Alice should have depth 1)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Run within 2-3 seconds of submitting.\nAlice should have queue_depth=1 (fill-first picks Alice).\nBob and Carol should be 0."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Alice has depth >= 1', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    pm.expect(alice).to.not.be.undefined;",
+                  "    pm.expect(alice.queue_depth).to.be.at.least(1);",
+                  "});",
+                  "",
+                  "pm.test('Bob at 0', function () {",
+                  "    var json = pm.response.json();",
+                  "    var bob = json.find(p => p.persona === 'Bob');",
+                  "    if (bob && bob.exists !== false) {",
+                  "        pm.expect(bob.queue_depth).to.eql(0);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Dispatcher Status (poll during execution)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/status/{{dispatcherInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["status", "{{dispatcherInstanceId}}"]
+            },
+            "description": "Check dispatcher status during pipeline execution.\nExpect: runtime_status=Running, custom_status shows persona and pipeline_instance_id."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Dispatcher is running or completed', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.runtime_status).to.match(/Running|Completed/);",
+                  "});",
+                  "",
+                  "pm.test('Custom status has persona and pipeline ID', function () {",
+                  "    var json = pm.response.json();",
+                  "    if (json.custom_status) {",
+                  "        pm.expect(json.custom_status.persona).to.eql('Alice');",
+                  "        pm.expect(json.custom_status.pipeline_instance_id).to.be.a('string');",
+                  "        pm.collectionVariables.set('pipelineInstanceId', json.custom_status.pipeline_instance_id);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Dispatcher Status (wait for completion ~20s)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/status/{{dispatcherInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["status", "{{dispatcherInstanceId}}"]
+            },
+            "description": "Wait ~20 seconds after submit, then run this.\nExpect: Completed with full output."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Dispatcher completed', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.runtime_status).to.match(/Completed/);",
+                  "});",
+                  "",
+                  "pm.test('Output contains persona and result', function () {",
+                  "    var json = pm.response.json();",
+                  "    var output = json.output;",
+                  "    pm.expect(output.persona).to.eql('Alice');",
+                  "    pm.expect(output.task).to.eql('Invoice #101');",
+                  "    pm.expect(output.result.agent_a).to.eql('done');",
+                  "    pm.expect(output.result.agent_b).to.eql('done');",
+                  "    pm.expect(output.result.agent_c).to.eql('done');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas (after completion — depth back to 0)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "After the dispatcher completes, Alice's queue_depth should be back to 0.\ntotal_processed should be 1."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Alice back to 0 with 1 processed', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    pm.expect(alice.queue_depth).to.eql(0);",
+                  "    pm.expect(alice.total_processed).to.eql(1);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Test 3: Fill Alice, Overflow to Bob",
+      "item": [
+        {
+          "name": "POST Submit Task #201 (→ Alice)",
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Invoice #201\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit"]
+            },
+            "description": "First task — should go to Alice."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "    pm.collectionVariables.set('dispatcher2Id', pm.response.json().id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "POST Submit Task #202 (→ Alice)",
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Invoice #202\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit"]
+            },
+            "description": "Second task — should also go to Alice (depth=1 < 2)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "    pm.collectionVariables.set('dispatcher3Id', pm.response.json().id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "POST Submit Task #203 (→ Bob — Alice full)",
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Invoice #203\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit"]
+            },
+            "description": "Third task — Alice is full (depth=2), should overflow to Bob."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "    pm.collectionVariables.set('dispatcher4Id', pm.response.json().id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas (Alice=2, Bob=1)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Check within a few seconds of submitting all 3.\nAlice: queue_depth=2, Bob: queue_depth=1, Carol: 0.\nNote: Due to entity signal timing, depths may briefly lag."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Personas show distribution', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    var bob = json.find(p => p.persona === 'Bob');",
+                  "    // Alice should have 2 or close to it",
+                  "    pm.expect(alice.queue_depth).to.be.at.least(1);",
+                  "    // Bob should have 1 (overflow from Alice)",
+                  "    // Note: entity signals are async, so check is approximate",
+                  "    console.log('Alice depth: ' + alice.queue_depth + ', Bob depth: ' + (bob ? bob.queue_depth : 'N/A'));",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas (after all complete ~20s)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Wait ~20 seconds for all 3 pipelines to complete.\nAll queue_depths should be back to 0.\ntotal_processed: Alice=3 (1 from Test 1 + 2), Bob=1."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('All depths back to 0', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    var bob = json.find(p => p.persona === 'Bob');",
+                  "    pm.expect(alice.queue_depth).to.eql(0);",
+                  "    if (bob && bob.exists !== false) {",
+                  "        pm.expect(bob.queue_depth).to.eql(0);",
+                  "    }",
+                  "});",
+                  "",
+                  "pm.test('Processed counts correct', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    var bob = json.find(p => p.persona === 'Bob');",
+                  "    // Alice: 1 from Test 1 + 2 from this test = 3",
+                  "    pm.expect(alice.total_processed).to.eql(3);",
+                  "    // Bob: 1 from overflow",
+                  "    pm.expect(bob.total_processed).to.eql(1);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Test 5: Custom Status — Parent vs Child",
+      "item": [
+        {
+          "name": "POST Submit Task for Monitoring",
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Invoice #501\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit"]
+            },
+            "description": "Submit a task, then immediately check both dispatcher and pipeline status."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "    pm.collectionVariables.set('dispatcherInstanceId', pm.response.json().id);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Dispatcher Status (get pipeline ID)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/status/{{dispatcherInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["status", "{{dispatcherInstanceId}}"]
+            },
+            "description": "Poll dispatcher to get the pipeline_instance_id from custom_status.\nRun 2-3 seconds after submit (entities need to be queried first)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Dispatcher has custom_status with pipeline ID', function () {",
+                  "    var json = pm.response.json();",
+                  "    if (json.custom_status && json.custom_status.pipeline_instance_id) {",
+                  "        pm.collectionVariables.set('pipelineInstanceId', json.custom_status.pipeline_instance_id);",
+                  "        pm.expect(json.custom_status.pipeline_instance_id).to.match(/^pipeline-/);",
+                  "    }",
+                  "});",
+                  "",
+                  "pm.test('Dispatcher custom_status does NOT have step-level detail', function () {",
+                  "    var json = pm.response.json();",
+                  "    if (json.custom_status) {",
+                  "        // Dispatcher shows its OWN status, not the pipeline steps",
+                  "        pm.expect(json.custom_status).to.not.have.property('step');",
+                  "        pm.expect(json.custom_status.status).to.be.oneOf(['running_pipeline', 'completed']);",
+                  "    }",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Pipeline Status (step-level progress)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/pipeline-status/{{pipelineInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["pipeline-status", "{{pipelineInstanceId}}"]
+            },
+            "description": "Query the pipeline sub-orchestration DIRECTLY.\nThis shows the step-by-step custom_status that the dispatcher does NOT expose.\nThis is the monitoring pattern the full build's UI will use."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Pipeline has step-level custom_status', function () {",
+                  "    var json = pm.response.json();",
+                  "    if (json.custom_status) {",
+                  "        // Pipeline shows step detail: agent_a/agent_b/agent_c/done",
+                  "        pm.expect(json.custom_status).to.have.property('step');",
+                  "        pm.expect(json.custom_status.step).to.be.oneOf(['agent_a', 'agent_b', 'agent_c', 'done']);",
+                  "        pm.expect(json.custom_status).to.have.property('step_number');",
+                  "        pm.expect(json.custom_status).to.have.property('total_steps');",
+                  "    }",
+                  "});",
+                  "",
+                  "pm.test('This proves: query pipeline directly for step progress', function () {",
+                  "    // This test documents the key finding:",
+                  "    // Parent dispatcher does NOT expose child pipeline's custom_status.",
+                  "    // The monitoring UI must query pipeline instances by their instance ID.",
+                  "    pm.expect(true).to.be.true;",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}

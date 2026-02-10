@@ -1,0 +1,262 @@
+{
+  "info": {
+    "name": "PoC Orchestrator - Phase B: Pipeline Tests",
+    "description": "Tests for Phase B — pipeline sub-orchestration with activities and custom_status monitoring.\n\nPrerequisites:\n- Azurite running (docker start azurite)\n- func start running in poc-orchestrator/\n\nThe pipeline takes ~15 seconds (3 activities x 5s sleep). Poll status during execution to see custom_status change.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:7071/api"
+    },
+    {
+      "key": "pipelineInstanceId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Start Pipeline Directly",
+      "item": [
+        {
+          "name": "POST Run Pipeline",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Invoice #301\",\n    \"persona\": \"Alice\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/run-pipeline",
+              "host": ["{{baseUrl}}"],
+              "path": ["run-pipeline"]
+            },
+            "description": "Start the pipeline sub-orchestration directly — no dispatcher, no entities.\n\nThis isolates the pipeline to test it independently.\n\nExpect: 202 with instance ID."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "});",
+                  "",
+                  "pm.test('Returns instance ID', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.id).to.be.a('string');",
+                  "    pm.expect(json.id).to.not.be.empty;",
+                  "    // Save instance ID for subsequent requests",
+                  "    pm.collectionVariables.set('pipelineInstanceId', json.id);",
+                  "});",
+                  "",
+                  "pm.test('Echo back task and persona', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.task).to.eql('Invoice #301');",
+                  "    pm.expect(json.persona).to.eql('TestPersona');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Poll Status During Execution",
+      "item": [
+        {
+          "name": "GET Pipeline Status (poll 1 — should be agent_a)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/pipeline-status/{{pipelineInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["pipeline-status", "{{pipelineInstanceId}}"]
+            },
+            "description": "Run this IMMEDIATELY after starting the pipeline (within 1-2 seconds).\n\nExpect:\n- runtime_status: Running\n- custom_status.step: agent_a\n- custom_status.status: running\n- custom_status.step_number: 1"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Pipeline is running', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.runtime_status).to.include('Running');",
+                  "});",
+                  "",
+                  "pm.test('custom_status shows current step', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.custom_status).to.not.be.null;",
+                  "    pm.expect(json.custom_status.status).to.eql('running');",
+                  "    pm.expect(json.custom_status.persona).to.eql('TestPersona');",
+                  "    pm.expect(json.custom_status.total_steps).to.eql(3);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Pipeline Status (poll 2 — should be agent_b)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/pipeline-status/{{pipelineInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["pipeline-status", "{{pipelineInstanceId}}"]
+            },
+            "description": "Run this ~6-7 seconds after starting the pipeline.\n\nExpect:\n- custom_status.step: agent_b\n- custom_status.step_number: 2"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Pipeline still running', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.runtime_status).to.include('Running');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Pipeline Status (poll 3 — should be agent_c)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/pipeline-status/{{pipelineInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["pipeline-status", "{{pipelineInstanceId}}"]
+            },
+            "description": "Run this ~12-13 seconds after starting the pipeline.\n\nExpect:\n- custom_status.step: agent_c\n- custom_status.step_number: 3"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Pipeline still running', function () {",
+                  "    var json = pm.response.json();",
+                  "    // Could be Running or Completed depending on timing",
+                  "    pm.expect(json.runtime_status).to.be.oneOf(['Running', 'OrchestrationRuntimeStatus.Running', 'Completed', 'OrchestrationRuntimeStatus.Completed']);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Verify Completion",
+      "item": [
+        {
+          "name": "GET Pipeline Status (final — should be completed)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/pipeline-status/{{pipelineInstanceId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["pipeline-status", "{{pipelineInstanceId}}"]
+            },
+            "description": "Run this ~18-20 seconds after starting the pipeline.\n\nExpect:\n- runtime_status: Completed\n- custom_status.step: done\n- custom_status.status: completed\n- output contains agent_a, agent_b, agent_c results"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Pipeline completed', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.runtime_status).to.include('Completed');",
+                  "});",
+                  "",
+                  "pm.test('custom_status shows done', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.custom_status.step).to.eql('done');",
+                  "    pm.expect(json.custom_status.status).to.eql('completed');",
+                  "});",
+                  "",
+                  "pm.test('Output contains all 3 agent results', function () {",
+                  "    var json = pm.response.json();",
+                  "    var output = json.output;",
+                  "    pm.expect(output.agent_a).to.eql('done');",
+                  "    pm.expect(output.agent_b).to.eql('done');",
+                  "    pm.expect(output.agent_c).to.eql('done');",
+                  "});",
+                  "",
+                  "pm.test('Original input preserved in chain', function () {",
+                  "    var json = pm.response.json();",
+                  "    var output = json.output;",
+                  "    pm.expect(output.input).to.eql('Invoice #301');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Verify No Entity Impact",
+      "item": [
+        {
+          "name": "GET Personas (unchanged)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "The pipeline was run directly — no dispatcher, no entity signals.\n\nExpect: Persona states are UNCHANGED from before this test.\nThis proves the pipeline is fully independent of the entity layer."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Personas returned', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json).to.have.lengthOf(3);",
+                  "});",
+                  "",
+                  "// No specific value checks — just verifying entities weren't touched",
+                  "pm.test('Response is valid JSON array of 3', function () {",
+                  "    var json = pm.response.json();",
+                  "    json.forEach(function(p) {",
+                  "        pm.expect(p).to.have.property('persona');",
+                  "        pm.expect(p).to.have.property('queue_depth');",
+                  "    });",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}

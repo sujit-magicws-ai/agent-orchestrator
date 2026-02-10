@@ -1,0 +1,13 @@
+# Temporal Python PoC — Dependencies
+# Install: pip install -r requirements.txt
+
+# Temporal Python SDK (workflow engine)
+temporalio>=1.22.0
+
+# HTTP API layer (replaces Azure Functions HTTP triggers)
+fastapi>=0.100.0
+uvicorn>=0.23.0
+
+# Testing
+pytest>=7.0.0
+pytest-asyncio>=0.21.0

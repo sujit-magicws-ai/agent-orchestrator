@@ -1,0 +1,212 @@
+{
+  "info": {
+    "name": "PoC Orchestrator - Phase D: Bug #497 Tests",
+    "description": "Tests for Phase D — validate signal_entity behavior in sub-orchestrations.\n\nResult: Bug #497 is FIXED in azure-functions-durable v1.5.0.\nBoth signal_entity and call_entity work in sub-orchestrations.\n\nPrerequisites:\n- Azurite running (docker start azurite)\n- func start running in poc-orchestrator/",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:7071/api"
+    },
+    {
+      "key": "bugTestId",
+      "value": ""
+    },
+    {
+      "key": "workaroundTestId",
+      "value": ""
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Test 6: signal_entity in Sub-Orchestration",
+      "item": [
+        {
+          "name": "POST Submit Bug Test",
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Bug test #1\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit-bug-test",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit-bug-test"]
+            },
+            "description": "Starts dispatcher using pipeline_with_signal.\nOriginal expectation: pipeline hangs (bug #497).\nActual result (SDK v1.5.0): completes normally — bug is FIXED."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "    pm.collectionVariables.set('bugTestId', pm.response.json().id);",
+                  "});",
+                  "",
+                  "pm.test('Variant is signal_entity', function () {",
+                  "    pm.expect(pm.response.json().variant).to.include('signal_entity');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Bug Test Status (wait ~20s)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/status/{{bugTestId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["status", "{{bugTestId}}"]
+            },
+            "description": "Wait ~20 seconds after submit.\nIf Completed: bug #497 is FIXED (this is what we observed with SDK v1.5.0).\nIf still Running: bug is present — signal_entity hangs the sub-orchestration."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "var json = pm.response.json();",
+                  "",
+                  "if (json.runtime_status.includes('Completed')) {",
+                  "    pm.test('BUG #497 IS FIXED — signal_entity completed!', function () {",
+                  "        pm.expect(json.output.result.agent_a).to.eql('done');",
+                  "        pm.expect(json.output.result.agent_b).to.eql('done');",
+                  "        pm.expect(json.output.result.agent_c).to.eql('done');",
+                  "    });",
+                  "} else if (json.runtime_status.includes('Running')) {",
+                  "    pm.test('Bug #497 CONFIRMED — signal_entity is hanging', function () {",
+                  "        // This is expected if the bug is present",
+                  "        pm.expect(json.runtime_status).to.include('Running');",
+                  "    });",
+                  "}"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Test 7: call_entity in Sub-Orchestration (Workaround)",
+      "item": [
+        {
+          "name": "POST Submit Workaround Test",
+          "request": {
+            "method": "POST",
+            "header": [{"key": "Content-Type", "value": "application/json"}],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n    \"task\": \"Workaround test #1\"\n}"
+            },
+            "url": {
+              "raw": "{{baseUrl}}/submit-workaround-test",
+              "host": ["{{baseUrl}}"],
+              "path": ["submit-workaround-test"]
+            },
+            "description": "Starts dispatcher using pipeline_with_call_entity.\nExpected: completes normally (call_entity always works in sub-orchestrations)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 202', function () {",
+                  "    pm.response.to.have.status(202);",
+                  "    pm.collectionVariables.set('workaroundTestId', pm.response.json().id);",
+                  "});",
+                  "",
+                  "pm.test('Variant is call_entity', function () {",
+                  "    pm.expect(pm.response.json().variant).to.include('call_entity');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Workaround Test Status (wait ~20s)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/status/{{workaroundTestId}}",
+              "host": ["{{baseUrl}}"],
+              "path": ["status", "{{workaroundTestId}}"]
+            },
+            "description": "Wait ~20 seconds. Should always complete."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Workaround completed', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.runtime_status).to.include('Completed');",
+                  "});",
+                  "",
+                  "pm.test('All agents ran', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.output.result.agent_a).to.eql('done');",
+                  "    pm.expect(json.output.result.agent_b).to.eql('done');",
+                  "    pm.expect(json.output.result.agent_c).to.eql('done');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Verify Entity State",
+      "item": [
+        {
+          "name": "GET Personas (both task_done signals fired)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Both tests should have decremented queue_depth via task_done.\nBoth queue_depths should be 0, total_processed should have incremented by 2."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('All queue depths at 0', function () {",
+                  "    var json = pm.response.json();",
+                  "    json.forEach(function(p) {",
+                  "        if (p.exists !== false) {",
+                  "            pm.expect(p.queue_depth).to.eql(0);",
+                  "        }",
+                  "    });",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}

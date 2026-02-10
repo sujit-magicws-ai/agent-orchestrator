@@ -1,0 +1,489 @@
+{
+  "info": {
+    "name": "PoC Orchestrator - Phase A: Entity Tests",
+    "description": "Tests for Phase A of the Multi-Agent Orchestrator PoC.\n\nPrerequisites:\n- Azurite running (docker start azurite)\n- func start running in poc-orchestrator/\n\nRun requests in order. Allow 2-3 seconds between signals and reads for entity state to propagate.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:7071/api"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Health Check",
+      "item": [
+        {
+          "name": "GET Health",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/health",
+              "host": ["{{baseUrl}}"],
+              "path": ["health"]
+            },
+            "description": "Verify the function app is running.\n\nExpect: {\"status\": \"healthy\"}"
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Body has healthy status', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.status).to.eql('healthy');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Initial Persona States",
+      "item": [
+        {
+          "name": "GET Personas (initial)",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Check all 3 personas before any signals.\n\nExpect: Alice, Bob, Carol all at queue_depth=0.\nIf fresh start: exists=false for all.\nIf after previous tests: may have state from earlier."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Status is 200', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});",
+                  "",
+                  "pm.test('Returns 3 personas', function () {",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json).to.have.lengthOf(3);",
+                  "});",
+                  "",
+                  "pm.test('Persona names are correct', function () {",
+                  "    var json = pm.response.json();",
+                  "    var names = json.map(p => p.persona);",
+                  "    pm.expect(names).to.include.members(['Alice', 'Bob', 'Carol']);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Signal handle_task x3 → Alice",
+      "item": [
+        {
+          "name": "Signal Alice handle_task (1st)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Alice/signal/handle_task",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Alice", "signal", "handle_task"]
+            },
+            "description": "Increment Alice's queue_depth. First signal."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.signaled).to.be.true;",
+                  "    pm.expect(json.entity).to.eql('Alice');",
+                  "    pm.expect(json.operation).to.eql('handle_task');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Signal Alice handle_task (2nd)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Alice/signal/handle_task",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Alice", "signal", "handle_task"]
+            },
+            "description": "Increment Alice's queue_depth. Second signal."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Signal Alice handle_task (3rd)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Alice/signal/handle_task",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Alice", "signal", "handle_task"]
+            },
+            "description": "Increment Alice's queue_depth. Third signal."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas → Alice at 3",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Wait 2-3 seconds after signals, then run this.\n\nExpect: Alice queue_depth=3, total_processed=0.\nBob and Carol unchanged."
+          },
+          "event": [
+            {
+              "listen": "prerequest",
+              "script": {
+                "exec": [
+                  "// Wait 3 seconds for entity signals to propagate",
+                  "setTimeout(function(){}, 3000);"
+                ],
+                "type": "text/javascript"
+              }
+            },
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Alice queue_depth is 3', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    pm.expect(alice.queue_depth).to.eql(3);",
+                  "    pm.expect(alice.total_processed).to.eql(0);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Signal task_done x2 → Alice",
+      "item": [
+        {
+          "name": "Signal Alice task_done (1st)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Alice/signal/task_done",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Alice", "signal", "task_done"]
+            },
+            "description": "Decrement Alice's queue_depth, increment total_processed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.operation).to.eql('task_done');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Signal Alice task_done (2nd)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Alice/signal/task_done",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Alice", "signal", "task_done"]
+            },
+            "description": "Second decrement."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas → Alice at 1, processed 2",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Wait 2-3 seconds after signals, then run this.\n\nExpect: Alice queue_depth=1, total_processed=2."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Alice queue_depth=1, total_processed=2', function () {",
+                  "    var json = pm.response.json();",
+                  "    var alice = json.find(p => p.persona === 'Alice');",
+                  "    pm.expect(alice.queue_depth).to.eql(1);",
+                  "    pm.expect(alice.total_processed).to.eql(2);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "5. Auto-Creation → Bob",
+      "item": [
+        {
+          "name": "Signal Bob handle_task (first ever)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Bob/signal/handle_task",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Bob", "signal", "handle_task"]
+            },
+            "description": "Bob has never been signaled. This signal auto-creates the entity.\n\nThis proves Durable Entities are virtual actors — no explicit creation needed."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.entity).to.eql('Bob');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas → Bob auto-created",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Wait 2-3 seconds after signal, then run this.\n\nExpect: Bob queue_depth=1 (auto-created on first signal).\nCarol still at 0 / not exists."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Bob auto-created with queue_depth=1', function () {",
+                  "    var json = pm.response.json();",
+                  "    var bob = json.find(p => p.persona === 'Bob');",
+                  "    pm.expect(bob.queue_depth).to.eql(1);",
+                  "    pm.expect(bob.total_processed).to.eql(0);",
+                  "});",
+                  "",
+                  "pm.test('Carol still untouched', function () {",
+                  "    var json = pm.response.json();",
+                  "    var carol = json.find(p => p.persona === 'Carol');",
+                  "    pm.expect(carol.queue_depth).to.eql(0);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "6. Edge Cases (optional)",
+      "item": [
+        {
+          "name": "Signal task_done below zero",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Carol/signal/task_done",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Carol", "signal", "task_done"]
+            },
+            "description": "Carol has queue_depth=0. Signaling task_done should NOT go negative.\n\nThis tests the max(0, ...) guard."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "GET Personas → Carol not negative",
+          "request": {
+            "method": "GET",
+            "url": {
+              "raw": "{{baseUrl}}/personas",
+              "host": ["{{baseUrl}}"],
+              "path": ["personas"]
+            },
+            "description": "Wait 2-3 seconds.\n\nExpect: Carol queue_depth=0 (NOT -1). total_processed=1 (task_done still increments this)."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Carol queue_depth is 0, not negative', function () {",
+                  "    var json = pm.response.json();",
+                  "    var carol = json.find(p => p.persona === 'Carol');",
+                  "    pm.expect(carol.queue_depth).to.eql(0);",
+                  "    pm.expect(carol.total_processed).to.eql(1);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Signal unknown operation",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Alice/signal/bogus_operation",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Alice", "signal", "bogus_operation"]
+            },
+            "description": "Send an unknown operation to Alice.\n\nExpect: 200 response (signal is fire-and-forget).\nCheck func start terminal for warning log: 'unknown operation bogus_operation'.\nAlice's state should be unchanged."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted (fire-and-forget)', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        },
+        {
+          "name": "Signal entity outside persona list (Dave)",
+          "request": {
+            "method": "POST",
+            "url": {
+              "raw": "{{baseUrl}}/entity/Dave/signal/handle_task",
+              "host": ["{{baseUrl}}"],
+              "path": ["entity", "Dave", "signal", "handle_task"]
+            },
+            "description": "Dave is NOT in the persona list. The entity will auto-create anyway.\n\nThis shows entities don't enforce the list — that's the dispatcher's job (Phase C).\nDave won't appear in GET /personas since that only checks Alice, Bob, Carol."
+          },
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "exec": [
+                  "pm.test('Signal accepted even for unknown persona', function () {",
+                  "    pm.response.to.have.status(200);",
+                  "    var json = pm.response.json();",
+                  "    pm.expect(json.entity).to.eql('Dave');",
+                  "});"
+                ],
+                "type": "text/javascript"
+              }
+            }
+          ],
+          "response": []
+        }
+      ]
+    }
+  ]
+}
